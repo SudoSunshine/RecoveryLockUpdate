@@ -28,11 +28,10 @@ Give the API client these privileges:
 ## How to run it
 
 ```bash
-chmod +x jamf_recovery_lock.sh
 ./jamf_recovery_lock.sh
 ```
 
-Answer the prompts. To see the version, run `./jamf_recovery_lock.sh --version`.
+If you get "permission denied", run `bash jamf_recovery_lock.sh` instead. Answer the prompts. To see the version, run `./jamf_recovery_lock.sh --version`.
 
 ## Good to know
 
