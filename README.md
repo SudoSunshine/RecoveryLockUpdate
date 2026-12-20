@@ -1,4 +1,4 @@
-# jamf_recovery_lock.sh
+# RecoveryLock Update.sh
 
 ![Shell](https://img.shields.io/badge/shell-bash-yellow.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
