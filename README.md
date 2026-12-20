@@ -1,4 +1,4 @@
-# RecoveryLock Update.sh
+# Jamf RecoveryLock Update.sh
 
 ![Shell](https://img.shields.io/badge/shell-bash-yellow.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
@@ -6,7 +6,7 @@
 ![Jamf Pro](https://img.shields.io/badge/Jamf%20Pro-11.0+-orange.svg)
 ![macOS](https://img.shields.io/badge/macOS-13.0+-blue.svg)
 
-Set, view or clear the Recovery Lock password on one Apple silicon Mac, through the Jamf Pro API.
+Set, view, or clear the Recovery Lock password/passcode on one Apple silicon Mac through the Jamf Pro API.
 It runs from Terminal and asks for everything it needs. It does not take the password as an argument and does not run as a Jamf policy.
 
 Author: Ellie Romero
