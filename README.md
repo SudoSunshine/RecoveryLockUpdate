@@ -1,7 +1,9 @@
 # Jamf Recovery Lock
 
-![Shell](https://img.shields.io/badge/shell-bash-yellow.svg)
 ![Version](https://img.shields.io/badge/version-1.7.0-green.svg)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![Shell](https://img.shields.io/badge/shell-bash-yellow.svg)
+![Jamf Pro](https://img.shields.io/badge/Jamf%20Pro-10.32+-orange.svg)
 
 Set, view or clear the Recovery Lock password on one Apple silicon Mac through the Jamf Pro API.
 Run it in Terminal and answer the prompts. It is not a Jamf policy.
