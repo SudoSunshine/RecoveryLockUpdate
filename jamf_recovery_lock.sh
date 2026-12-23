@@ -1,20 +1,26 @@
 #!/bin/bash
-# ============================================================
-# jamf_recovery_lock.sh 1.7.0
-# Set, view or clear the Recovery Lock password on one Apple silicon Mac.
 #
-# Author       Ellie Romero
-# Requires     macOS (plutil), curl. Run from Terminal, not as a Jamf policy.
-# Privileges   Read Computers (to read the Mac's inventory), and View MDM command information in
-#              Jamf Pro API (to poll the command). Set and clear need Send Set Recovery
-#              Lock Command. Reading Jamf's stored password needs View Recovery Lock.
-#              Names as listed on the Jamf Pro instance used for testing (GET /v1/api-role-privileges).
+# jamf_recovery_lock.sh
 #
-# Usage        ./jamf_recovery_lock.sh   and answer the prompts. No flags except --version.
-#              The v4 inventory and view-recovery-lock-password endpoints are listed in the 11.30.2
-#              API reference. Confirm them on older servers before relying on them: a 404 on
-#              the inventory endpoint is a version question. A 404 on the stored-password
-#              endpoint is not read as "no password": it is reported as not confirmed.
+# Author:   Ellie Romero (https://github.com/SudoSunshine)
+# Version:  1.7.0
+# Updated:  2026-12-21
+#
+# Sets, views or clears the Recovery Lock password on one Apple silicon Mac.
+#
+# Run:      From Terminal, not as a Jamf policy. Answer the prompts.
+#           No flags except --version.
+# Requires: macOS (plutil) and curl.
+# Privileges:
+#   Read Computers (to read the Mac's inventory) and View MDM command information
+#   in Jamf Pro API (to poll the command). Set and clear need Send Set Recovery
+#   Lock Command. Reading Jamf's stored password needs View Recovery Lock.
+#   Names as listed on the Jamf Pro instance used for testing (GET /v1/api-role-privileges).
+# API:      The v4 inventory and view-recovery-lock-password endpoints are listed in
+#           the 11.30.2 API reference. Confirm them on older servers before relying on
+#           them: a 404 on the inventory endpoint is a version question. A 404 on the
+#           stored-password endpoint is not read as "no password": it is reported as
+#           not confirmed.
 #
 # WHAT IT DOES NOT DO
 #   It does not store the password it sets. View shows Jamf's stored copy, which is
@@ -32,13 +38,20 @@
 #
 #   A Mac with a recoveryOS password cannot be reached in recovery without it. Set
 #   the password only if you have recorded it somewhere you can find it again.
-# ============================================================
+#
+# Exit codes:
+#   0    Done
+#   1    Failed, or a setup step failed
+#   2    No answer from Jamf yet
+#   3    Cancelled
+#   129, 130, 143  Interrupted (HUP, INT, TERM)
+################################################################################
 
 
-# ============================================================
-# 1. CONFIGURATION
-# ============================================================
 
+# ============================================================================
+# 1. Settings
+# ============================================================================
 VERSION="1.7.0"
 
 JAMF_URL="${JAMF_URL:-}"
@@ -70,19 +83,16 @@ OP=""; CMD_TYPE=""; PW=""; CMD_UUID=""
 STORED=""          # yes, no, or empty: whether Jamf holds a password for the Mac
 
 
-# ============================================================
-# 2. HELPERS
-# ============================================================
 
-# 2.1 log
+# ============================================================================
+# 2. Helpers
+# ============================================================================
+# 2.1 log: print a timestamped line to stderr. Args: level (INFO, WARN or ERROR), message.
 log() {
   printf '%s [%-5s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" >&2
 }
 
-# Escapes backslash, double quote, tab, carriage return and newline for a JSON string.
-# The new password is checked for control characters before this is reached (see
-# has_control). Other values are not checked.
-# 2.2 json_escape
+# 2.2 json_escape: escape text for use inside a JSON string. Args: text. Prints the result.
 json_escape() {
   local s="$1"
   s="${s//\\/\\\\}"
@@ -93,7 +103,7 @@ json_escape() {
   printf '%s' "$s"
 }
 
-# 2.3 trim
+# 2.3 trim: remove spaces at the start and end. Args: text. Prints the result.
 trim() {
   local s="$1"
   s="${s#"${s%%[![:space:]]*}"}"
@@ -101,12 +111,12 @@ trim() {
   printf '%s' "$s"
 }
 
-# Reads a value from a JSON response in HTTP_BODY. Read-only, so safe in $(...).
+# 2.4 jget: print one value from the last JSON response. Args: key path, for example
+#     results.0.commandState.
 jget() { printf '%s' "$HTTP_BODY" | plutil -extract "$1" raw -o - - 2>/dev/null; }
 
-# One Jamf call: api METHOD URL [curl args]. Sets HTTP_CODE and HTTP_BODY. Sends the
-# token when AUTH_HDR is set. Returns 1 when there was no HTTP response (network).
-# 2.4 api
+# 2.5 api: make one Jamf API call. Args: method, URL, [curl options]. Sets HTTP_CODE and HTTP_BODY.
+# Sends the token when AUTH_HDR is set. Returns 1 if there was no HTTP response (network problem).
 api() {
   local method="$1" url="$2" body="${WORK_DIR}/body"
   shift 2
@@ -120,7 +130,7 @@ api() {
   fi
 }
 
-# 2.5 preflight
+# 2.6 preflight: exit 1 unless this is macOS with curl and plutil installed.
 preflight() {
   [[ "$(uname -s)" == "Darwin" ]] || { log ERROR "macOS is required (this script uses plutil)."; exit 1; }
   local bin
@@ -129,9 +139,8 @@ preflight() {
   done
 }
 
-# Opening /dev/tty is the only reliable test that a terminal exists. A permission
-# check on the device node passes under launchd and cron, where open() fails.
-# 2.6 has_tty
+# 2.7 has_tty: return 0 if a terminal is available for questions.
+# Opens /dev/tty, because a permission check passes under launchd and cron where open() fails.
 has_tty() {
   if [[ -z "$HAS_TTY" ]]; then
     if { : </dev/tty; } 2>/dev/null; then HAS_TTY=1; else HAS_TTY=0; fi
@@ -139,15 +148,15 @@ has_tty() {
   [[ "$HAS_TTY" -eq 1 ]]
 }
 
-# 2.7 need_tty
+# 2.8 need_tty: exit 1 if there is no terminal to ask questions in.
 need_tty() {
   has_tty && return 0
   log ERROR "This script asks questions, so it needs a Terminal window. Run it from Terminal."
   exit 1
 }
 
-# Visible prompt with an optional default. Result in ASK_RESULT.
-# 2.8 ask_value
+# 2.9 ask_value: ask a question with an optional default. Args: prompt, default.
+# The answer is set in ASK_RESULT.
 ask_value() {
   local val="" prompt
   if [[ -n "$2" ]]; then prompt="  $1 [$2]: "; else prompt="  $1: "; fi
@@ -160,9 +169,8 @@ ask_value() {
   ASK_RESULT=$(trim "$val")
 }
 
-# A password, typed with echo off. Returned in the named variable, never on stdout,
-# so it cannot be captured by $(...) and end up in a log.
-# 2.9 read_secret
+# 2.10 read_secret: read a secret with typing hidden. Args: prompt, variable name.
+# Sets the named variable, never stdout, so $( ) cannot capture it.
 read_secret() {
   local prompt="$1" var="$2" v=""
   need_tty
@@ -174,9 +182,9 @@ read_secret() {
   printf -v "$var" '%s' "$v"
 }
 
-# Uses the value already in the named variable, otherwise asks for it. A third argument
-# of "secret" reads it with echo off.
-# 2.10 need_value
+# 2.11 need_value: use the value in a variable, or ask for it if it is empty. Args: variable name,
+#     prompt, [secret].
+# A third argument of "secret" hides the typing.
 need_value() {
   local var="$1" label="$2"
   [[ -n "${!var}" ]] && return 0
@@ -188,8 +196,8 @@ need_value() {
   fi
 }
 
-# What an HTTP status means, for the error messages. Definitions from Jamf's API docs.
-# 2.11 http_reason
+# 2.12 http_reason: print a short meaning for an HTTP status code. Args: code.
+# Definitions from Jamf's API docs.
 http_reason() {
   case "$1" in
     000) echo "no response from the server (network, DNS or TLS)" ;;
@@ -211,7 +219,8 @@ http_reason() {
   esac
 }
 
-# 2.12 validate_settings
+# 2.13 validate_settings: check the Jamf Pro URL and auth method. Adds https:// if it is missing.
+#     Exits 1 on error.
 validate_settings() {
   [[ -n "$JAMF_URL" ]] || { log ERROR "A Jamf Pro URL is required."; exit 1; }
   case "$JAMF_URL" in
@@ -224,9 +233,9 @@ validate_settings() {
     log ERROR "Auth method must be oauth or basic."; exit 1; }
 }
 
-# 2.13 cleanup
-# Ends the session on exit: invalidates the token and removes the private work
-# directory, which holds the password for the length of one request at most.
+# 2.14 cleanup: end the session on exit. Invalidates the token and removes the work directory.
+# Set up as the EXIT trap below. A password lives in the work directory for one request at most.
+# The directive below stops shellcheck from flagging it as unused.
 # shellcheck disable=SC2329  # invoked by the EXIT trap
 cleanup() {
   PW=""
@@ -244,20 +253,19 @@ cleanup() {
 }
 
 
-# ============================================================
-# 3. AUTHENTICATION
-# ============================================================
 
-# Writes the Authorization header to a private file in WORK_DIR, so the token never
-# appears in a process listing. curl reads it with -H @file.
-# 3.1 write_auth_header
+# ============================================================================
+# 3. Authentication
+# ============================================================================
+# 3.1 write_auth_header: write the Authorization header to a private file in WORK_DIR. Uses TOKEN.
+# curl reads it with -H @file, so the token never shows in a process list.
 write_auth_header() {
   AUTH_HDR="${WORK_DIR}/auth.hdr"
   ( umask 077; printf 'Authorization: Bearer %s\n' "$TOKEN" >"$AUTH_HDR" )
 }
 
-# Credentials reach curl on stdin as a config line, never on the command line.
-# 3.2 get_token
+# 3.2 get_token: get an API token with the chosen auth method. Returns non-zero on failure.
+# Credentials reach curl on stdin, never on the command line.
 get_token() {
   log INFO "Requesting access token (${AUTH_METHOD})."
   AUTH_HDR=""   # the token requests must not carry an old token
@@ -302,26 +310,21 @@ get_token() {
   return 0
 }
 
-# Prints the server version at startup. Never fatal.
-# 3.3 check_server
+# 3.3 check_server: print the Jamf Pro version at startup. Never fatal.
 check_server() {
   api GET "${JAMF_URL}/api/v1/jamf-pro-version" && [[ "$HTTP_CODE" == "200" ]] && log INFO "Jamf Pro $(jget version)."
   return 0
 }
 
 
-# ============================================================
-# 4. CHOOSING THE MAC
-# ============================================================
 
-# Reads the Mac's device-channel management ID from inventory, and refuses anything
-# that cannot take the command. Refusing here matters: a command sent to an
-# ineligible Mac is accepted with HTTP 201 and then never acknowledges.
-#
-# The management ID must be general.managementId, not the one under
-# general.mdmCapable.userManagementInfo. Both are valid UUIDs, and the user-channel
-# one is accepted and never acknowledges.
-# 4.1 pick_computer
+# ============================================================================
+# 4. Choosing the Mac
+# ============================================================================
+# 4.1 pick_computer: choose the Mac to act on, and refuse one that cannot take the command. Sets
+#     C_ID and related variables.
+# A command sent to an ineligible Mac gets HTTP 201 and is never acknowledged, so refusing here matters.
+# Uses general.managementId, not the user-channel ID, which is accepted and never acknowledges.
 pick_computer() {
   local id name mgmt serial
   ask_value "Computer ID (the number at the end of the Mac's page in Jamf Pro)" "$C_ID"
@@ -358,11 +361,11 @@ pick_computer() {
 }
 
 
-# ============================================================
-# 5. CHOOSING AND ENTERING THE PASSWORD
-# ============================================================
 
-# 5.1 choose_operation
+# ============================================================================
+# 5. Password
+# ============================================================================
+# 5.1 choose_operation: ask whether to set, view or clear the Recovery Lock password. Sets OP.
 choose_operation() {
   {
     echo
@@ -382,11 +385,9 @@ choose_operation() {
   return 0
 }
 
-# Reads Jamf's stored Recovery Lock password for C_ID into STORED (yes or no). With
-# "show", prints the value to the terminal; otherwise it is never displayed. This is
-# Jamf's copy, not a reading from the Mac (PI-1425), and it is not logged. Needs View
-# Recovery Lock. Returns 1 when the read fails.
-# 5.2 fetch_stored
+# 5.2 fetch_stored: read whether Jamf holds a Recovery Lock password for C_ID into STORED (yes or
+#     no).
+# Returns 1 if the read fails. This is Jamf's copy, not a reading from the Mac (PI-1425). Needs View Recovery Lock.
 fetch_stored() {
   local v=""
   STORED=""
@@ -418,19 +419,18 @@ fetch_stored() {
   return 0
 }
 
-# 5.3 view_stored
+# 5.3 view_stored: show whether Jamf holds a Recovery Lock password for the Mac.
 view_stored() {
   fetch_stored show || return 1
   [[ "$STORED" == "yes" ]] || log INFO "Jamf holds no Recovery Lock password for computer ${C_ID}."
 }
 
-# A control character cannot be carried in the JSON body, so it is refused here rather
-# than sent and rejected.
+# 5.4 has_control: return 0 if text contains a control character. Args: text.
+# A control character cannot go in the JSON body, so it is refused before sending.
 has_control() { [[ "$1" == *[[:cntrl:]]* ]]; }
 
-# Set asks twice, because a password typed blind and kept as entered is a Mac nobody
-# can recover into.
-# 5.4 read_password
+# 5.5 read_password: ask for the new password twice, typed blind. Sets PW. Clear skips this step.
+# Set asks twice, because a typo would leave a Mac nobody can recover into.
 read_password() {
   local p1="" p2=""
   # Clear sends an empty password and needs none typed. Its confirmation is in confirm.
@@ -449,11 +449,11 @@ read_password() {
 }
 
 
-# ============================================================
-# 6. CONFIRM, SEND, CHECK
-# ============================================================
 
-# 6.1 confirm
+# ============================================================================
+# 6. Send and check
+# ============================================================================
+# 6.1 confirm: ask for confirmation before a command is sent. Returns 0 to go ahead.
 confirm() {
   {
     echo
@@ -499,9 +499,8 @@ confirm() {
   esac
 }
 
-# Sends one command body to one endpoint. The body goes through a private file, so the
-# password never appears on the command line.
-# 6.2 post_command
+# 6.2 post_command: send one command body to the Jamf command endpoint.
+# The body goes through a private file, so the password never appears on the command line.
 post_command() {
   local endpoint="$1" client="$2" file="${WORK_DIR}/request.json"
   printf '{"clientData":[%s],"commandData":{"commandType":"%s","newPassword":"%s"}}' \
@@ -511,8 +510,8 @@ post_command() {
   rm -f "$file"
 }
 
-# Set and clear use the same v2 command. A clear is a set with an empty newPassword.
-# 6.3 send_command
+# 6.3 send_command: set or clear the Recovery Lock password on the Mac.
+# A clear is a set with an empty password.
 send_command() {
   local href u client_plain shown
   client_plain="{\"managementId\":\"$(json_escape "$C_MGMT")\"}"
@@ -555,8 +554,8 @@ send_command() {
   return 0
 }
 
-# Polls the command. Returns 0 acknowledged, 1 refused by the Mac, 2 no answer yet.
-# 6.4 poll_command
+# 6.4 poll_command: check the command result, up to POLL_ATTEMPTS times. Args: command UUID.
+# Returns 0 acknowledged, 1 refused by the Mac, 2 no answer yet.
 poll_command() {
   local uuid="$1" n=0 state="" err
   while [[ "$n" -lt "$POLL_ATTEMPTS" ]]; do
@@ -589,13 +588,12 @@ poll_command() {
 }
 
 
-# ============================================================
-# 6b. ONE PASS, THE LOOP, THE TOKEN
-# ============================================================
 
-# A small call that proves the token still works.
-# 0 = token works. 1 = token expired (401). 2 = no answer or another error.
-# 6b.1 check_token
+# ============================================================================
+# 7. One pass
+# ============================================================================
+# 7.1 check_token: check whether the API token is still valid.
+# Returns 0 valid, 1 expired (401), 2 no answer or another error.
 check_token() {
   api GET "${JAMF_URL}/api/v1/jamf-pro-version" || return 2   # no response: network problem
   [[ "$HTTP_CODE" == "200" ]] && return 0
@@ -603,9 +601,8 @@ check_token() {
   return 2
 }
 
-# Which of two result codes to report: 1 (failed) outranks 2 (no answer), which
-# outranks 3 (cancelled), which outranks 0 (done).
-# 6b.2 worse
+# 7.2 worse: print the more serious of two result codes. Args: two codes.
+# 1 outranks 2, 2 outranks 3, 3 outranks 0.
 worse() {
   local a="$1" b="$2" sa sb
   case "$a" in 1) sa=3 ;; 2) sa=2 ;; 3) sa=1 ;; *) sa=0 ;; esac
@@ -613,8 +610,8 @@ worse() {
   if [[ "$sb" -gt "$sa" ]]; then printf '%s' "$b"; else printf '%s' "$a"; fi
 }
 
-# One complete pass: a Mac, an operation, the send, and the report. Returns its result.
-# 6b.3 run_one
+# 7.3 run_one: run one full pass: choose a Mac and an operation, send the command, then report.
+# Returns the result code.
 run_one() {
   local rc
   PW=""; CMD_UUID=""; OP=""; CMD_TYPE=""
@@ -689,10 +686,10 @@ run_one() {
 }
 
 
-# ============================================================
-# 7. MAIN
-# ============================================================
 
+# ============================================================================
+# 8. Main
+# ============================================================================
 if [[ "${1:-}" == "--version" || "${1:-}" == "-V" ]]; then echo "jamf_recovery_lock.sh ${VERSION}"; exit 0; fi
 preflight
 
